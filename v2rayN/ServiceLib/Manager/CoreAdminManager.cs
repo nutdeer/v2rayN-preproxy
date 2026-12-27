@@ -29,6 +29,54 @@ public class CoreAdminManager
         await _updateFunc?.Invoke(notify, msg);
     }
 
+    public static bool HasLinuxTunCapability(string? fileName = null)
+    {
+        if (!Utils.IsLinux())
+        {
+            return false;
+        }
+
+        try
+        {
+            if (fileName.IsNullOrEmpty())
+            {
+                var sbInfo = CoreInfoManager.Instance.GetCoreInfo(ECoreType.sing_box);
+                fileName = CoreInfoManager.Instance.GetCoreExecFile(sbInfo, out _);
+            }
+            if (fileName.IsNullOrEmpty() || !File.Exists(fileName))
+            {
+                return false;
+            }
+
+            var getcapBin = File.Exists("/usr/sbin/getcap") ? "/usr/sbin/getcap"
+                : File.Exists("/sbin/getcap") ? "/sbin/getcap"
+                : "getcap";
+            using var proc = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = getcapBin,
+                    Arguments = fileName.AppendQuotes(),
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                }
+            };
+            proc.Start();
+            var output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(2000);
+            return proc.ExitCode == 0
+                && output.Contains("cap_net_admin", StringComparison.OrdinalIgnoreCase)
+                && (output.Contains("+ep", StringComparison.OrdinalIgnoreCase)
+                    || output.Contains("=ep", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<ProcessService?> RunProcessAsLinuxSudo(string fileName, CoreInfo coreInfo, string configPath)
     {
         StringBuilder sb = new();

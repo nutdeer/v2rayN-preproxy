@@ -510,6 +510,11 @@ public partial class CoreConfigSingboxService
 
     private string GenRoutingUserRuleOutbound(string outboundTag)
     {
+        if (outboundTag == Global.PreProxyTag)
+        {
+            return ResolvePreProxyOutboundTag();
+        }
+
         if (Global.OutboundTags.Contains(outboundTag))
         {
             return outboundTag;
@@ -535,5 +540,35 @@ public partial class CoreConfigSingboxService
         FillRangeProxy(proxyOutbounds, _coreConfig, false);
 
         return tag;
+    }
+
+    private string ResolvePreProxyOutboundTag()
+    {
+        var proxyOutbound = _coreConfig.outbounds?
+            .FirstOrDefault(o => o.tag == Global.ProxyTag);
+        var detour = proxyOutbound?.detour;
+        if (detour.IsNullOrEmpty())
+        {
+            var proxyEndpoint = _coreConfig.endpoints?
+                .FirstOrDefault(e => e.tag == Global.ProxyTag);
+            detour = proxyEndpoint?.detour;
+        }
+        if (detour.IsNullOrEmpty())
+        {
+            var firstChainProxy = _coreConfig.outbounds?
+                .FirstOrDefault(o => o.tag != null
+                    && o.tag.StartsWith(Global.ProxyTag, StringComparison.Ordinal)
+                    && !o.detour.IsNullOrEmpty());
+            detour = firstChainProxy?.detour;
+        }
+
+        if (!detour.IsNullOrEmpty()
+            && ((_coreConfig.outbounds?.Any(o => o.tag == detour) ?? false)
+                || (_coreConfig.endpoints?.Any(e => e.tag == detour) ?? false)))
+        {
+            return detour;
+        }
+
+        return Global.ProxyTag;
     }
 }

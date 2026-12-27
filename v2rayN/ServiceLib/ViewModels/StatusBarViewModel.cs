@@ -503,7 +503,7 @@ public class StatusBarViewModel : MyReactiveObject
         }
         else if (Utils.IsLinux())
         {
-            return AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
+            return AppManager.Instance.LinuxSudoPwd.IsNotEmpty() || CoreAdminManager.HasLinuxTunCapability();
         }
         else if (Utils.IsMacOS())
         {

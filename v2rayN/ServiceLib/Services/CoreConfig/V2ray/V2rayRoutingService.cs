@@ -175,6 +175,11 @@ public partial class CoreConfigV2rayService
 
     private string GenRoutingUserRuleOutbound(string outboundTag)
     {
+        if (outboundTag == Global.PreProxyTag)
+        {
+            return ResolvePreProxyOutboundTag();
+        }
+
         if (Global.OutboundTags.Contains(outboundTag))
         {
             return outboundTag;
@@ -205,6 +210,29 @@ public partial class CoreConfigV2rayService
         }
 
         return tag;
+    }
+
+    private string ResolvePreProxyOutboundTag()
+    {
+        var proxyOutbound = _coreConfig.outbounds?
+            .FirstOrDefault(o => o.tag == Global.ProxyTag);
+        var dialer = proxyOutbound?.streamSettings?.sockopt?.dialerProxy;
+        if (dialer.IsNullOrEmpty())
+        {
+            var firstChainProxy = _coreConfig.outbounds?
+                .FirstOrDefault(o => o.tag != null
+                    && o.tag.StartsWith(Global.ProxyTag, StringComparison.Ordinal)
+                    && !(o.streamSettings?.sockopt?.dialerProxy.IsNullOrEmpty() ?? true));
+            dialer = firstChainProxy?.streamSettings?.sockopt?.dialerProxy;
+        }
+
+        if (!dialer.IsNullOrEmpty()
+            && (_coreConfig.outbounds?.Any(o => o.tag == dialer) ?? false))
+        {
+            return dialer;
+        }
+
+        return Global.ProxyTag;
     }
 
     private RulesItem4Ray BuildFinalRule()

@@ -1,0 +1,330 @@
+diff --git a/v2rayN/ServiceLib/Global.cs b/v2rayN/ServiceLib/Global.cs
+index ca167fa..a5d20db 100644
+--- a/v2rayN/ServiceLib/Global.cs
++++ b/v2rayN/ServiceLib/Global.cs
+@@ -50,6 +50,7 @@ public class Global
+     public const string RawNetworkAlias = "tcp";
+     public const string DefaultXhttpMode = "auto";
+     public const string ProxyTag = "proxy";
++    public const string PreProxyTag = "pre-proxy";
+     public const string DirectTag = "direct";
+     public const string BlockTag = "block";
+     public const string DnsOutboundTag = "dns";
+@@ -664,6 +665,7 @@ public class Global
+     public static readonly List<string> OutboundTags =
+     [
+         ProxyTag,
++        PreProxyTag,
+         DirectTag,
+         BlockTag
+     ];
+diff --git a/v2rayN/ServiceLib/Manager/CoreAdminManager.cs b/v2rayN/ServiceLib/Manager/CoreAdminManager.cs
+index 254688e..caf90cd 100644
+--- a/v2rayN/ServiceLib/Manager/CoreAdminManager.cs
++++ b/v2rayN/ServiceLib/Manager/CoreAdminManager.cs
+@@ -29,6 +29,54 @@ public class CoreAdminManager
+         await _updateFunc?.Invoke(notify, msg);
+     }
+ 
++    public static bool HasLinuxTunCapability(string? fileName = null)
++    {
++        if (!Utils.IsLinux())
++        {
++            return false;
++        }
++
++        try
++        {
++            if (fileName.IsNullOrEmpty())
++            {
++                var sbInfo = CoreInfoManager.Instance.GetCoreInfo(ECoreType.sing_box);
++                fileName = CoreInfoManager.Instance.GetCoreExecFile(sbInfo, out _);
++            }
++            if (fileName.IsNullOrEmpty() || !File.Exists(fileName))
++            {
++                return false;
++            }
++
++            var getcapBin = File.Exists("/usr/sbin/getcap") ? "/usr/sbin/getcap"
++                : File.Exists("/sbin/getcap") ? "/sbin/getcap"
++                : "getcap";
++            using var proc = new System.Diagnostics.Process
++            {
++                StartInfo = new System.Diagnostics.ProcessStartInfo
++                {
++                    FileName = getcapBin,
++                    Arguments = fileName.AppendQuotes(),
++                    RedirectStandardOutput = true,
++                    RedirectStandardError = true,
++                    UseShellExecute = false,
++                    CreateNoWindow = true,
++                }
++            };
++            proc.Start();
++            var output = proc.StandardOutput.ReadToEnd();
++            proc.WaitForExit(2000);
++            return proc.ExitCode == 0
++                && output.Contains("cap_net_admin", StringComparison.OrdinalIgnoreCase)
++                && (output.Contains("+ep", StringComparison.OrdinalIgnoreCase)
++                    || output.Contains("=ep", StringComparison.OrdinalIgnoreCase));
++        }
++        catch
++        {
++            return false;
++        }
++    }
++
+     public async Task<ProcessService?> RunProcessAsLinuxSudo(string fileName, CoreInfo coreInfo, string configPath)
+     {
+         StringBuilder sb = new();
+diff --git a/v2rayN/ServiceLib/Manager/CoreManager.cs b/v2rayN/ServiceLib/Manager/CoreManager.cs
+index c309680..1ccfa40 100644
+--- a/v2rayN/ServiceLib/Manager/CoreManager.cs
++++ b/v2rayN/ServiceLib/Manager/CoreManager.cs
+@@ -230,7 +230,8 @@ public class CoreManager
+             if (mayNeedSudo
+                 && _config.TunModeItem.EnableTun
+                 && (coreInfo.CoreType is ECoreType.sing_box or ECoreType.mihomo)
+-                && Utils.IsNonWindows())
++                && Utils.IsNonWindows()
++                && !CoreAdminManager.HasLinuxTunCapability(fileName))
+             {
+                 _linuxSudo = true;
+                 await CoreAdminManager.Instance.Init(_config, _updateFunc);
+diff --git a/v2rayN/ServiceLib/Services/CoreConfig/Singbox/SingboxRoutingService.cs b/v2rayN/ServiceLib/Services/CoreConfig/Singbox/SingboxRoutingService.cs
+index 2b6bdf2..13deb37 100644
+--- a/v2rayN/ServiceLib/Services/CoreConfig/Singbox/SingboxRoutingService.cs
++++ b/v2rayN/ServiceLib/Services/CoreConfig/Singbox/SingboxRoutingService.cs
+@@ -510,6 +510,11 @@ public partial class CoreConfigSingboxService
+ 
+     private string GenRoutingUserRuleOutbound(string outboundTag)
+     {
++        if (outboundTag == Global.PreProxyTag)
++        {
++            return ResolvePreProxyOutboundTag();
++        }
++
+         if (Global.OutboundTags.Contains(outboundTag))
+         {
+             return outboundTag;
+@@ -536,4 +541,34 @@ public partial class CoreConfigSingboxService
+ 
+         return tag;
+     }
++
++    private string ResolvePreProxyOutboundTag()
++    {
++        var proxyOutbound = _coreConfig.outbounds?
++            .FirstOrDefault(o => o.tag == Global.ProxyTag);
++        var detour = proxyOutbound?.detour;
++        if (detour.IsNullOrEmpty())
++        {
++            var proxyEndpoint = _coreConfig.endpoints?
++                .FirstOrDefault(e => e.tag == Global.ProxyTag);
++            detour = proxyEndpoint?.detour;
++        }
++        if (detour.IsNullOrEmpty())
++        {
++            var firstChainProxy = _coreConfig.outbounds?
++                .FirstOrDefault(o => o.tag != null
++                    && o.tag.StartsWith(Global.ProxyTag, StringComparison.Ordinal)
++                    && !o.detour.IsNullOrEmpty());
++            detour = firstChainProxy?.detour;
++        }
++
++        if (!detour.IsNullOrEmpty()
++            && ((_coreConfig.outbounds?.Any(o => o.tag == detour) ?? false)
++                || (_coreConfig.endpoints?.Any(e => e.tag == detour) ?? false)))
++        {
++            return detour;
++        }
++
++        return Global.ProxyTag;
++    }
+ }
+diff --git a/v2rayN/ServiceLib/Services/CoreConfig/V2ray/V2rayRoutingService.cs b/v2rayN/ServiceLib/Services/CoreConfig/V2ray/V2rayRoutingService.cs
+index 4f7431f..9c5edf3 100644
+--- a/v2rayN/ServiceLib/Services/CoreConfig/V2ray/V2rayRoutingService.cs
++++ b/v2rayN/ServiceLib/Services/CoreConfig/V2ray/V2rayRoutingService.cs
+@@ -175,6 +175,11 @@ public partial class CoreConfigV2rayService
+ 
+     private string GenRoutingUserRuleOutbound(string outboundTag)
+     {
++        if (outboundTag == Global.PreProxyTag)
++        {
++            return ResolvePreProxyOutboundTag();
++        }
++
+         if (Global.OutboundTags.Contains(outboundTag))
+         {
+             return outboundTag;
+@@ -207,6 +212,29 @@ public partial class CoreConfigV2rayService
+         return tag;
+     }
+ 
++    private string ResolvePreProxyOutboundTag()
++    {
++        var proxyOutbound = _coreConfig.outbounds?
++            .FirstOrDefault(o => o.tag == Global.ProxyTag);
++        var dialer = proxyOutbound?.streamSettings?.sockopt?.dialerProxy;
++        if (dialer.IsNullOrEmpty())
++        {
++            var firstChainProxy = _coreConfig.outbounds?
++                .FirstOrDefault(o => o.tag != null
++                    && o.tag.StartsWith(Global.ProxyTag, StringComparison.Ordinal)
++                    && !(o.streamSettings?.sockopt?.dialerProxy.IsNullOrEmpty() ?? true));
++            dialer = firstChainProxy?.streamSettings?.sockopt?.dialerProxy;
++        }
++
++        if (!dialer.IsNullOrEmpty()
++            && (_coreConfig.outbounds?.Any(o => o.tag == dialer) ?? false))
++        {
++            return dialer;
++        }
++
++        return Global.ProxyTag;
++    }
++
+     private RulesItem4Ray BuildFinalRule()
+     {
+         var finalRule = new RulesItem4Ray()
+diff --git a/v2rayN/ServiceLib/Services/UpdateService.cs b/v2rayN/ServiceLib/Services/UpdateService.cs
+index 57f9d14..4d2d826 100644
+--- a/v2rayN/ServiceLib/Services/UpdateService.cs
++++ b/v2rayN/ServiceLib/Services/UpdateService.cs
+@@ -9,42 +9,7 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
+ 
+     public async Task CheckUpdateGuiN(bool preRelease)
+     {
+-        var url = string.Empty;
+-        var fileName = string.Empty;
+-
+-        DownloadService downloadHandle = new();
+-        downloadHandle.UpdateCompleted += (sender2, args) =>
+-        {
+-            if (args.Success)
+-            {
+-                _ = UpdateFunc(false, ResUI.MsgDownloadV2rayCoreSuccessfully);
+-                _ = UpdateFunc(true, Utils.UrlEncode(fileName));
+-            }
+-            else
+-            {
+-                _ = UpdateFunc(false, args.Msg);
+-            }
+-        };
+-        downloadHandle.Error += (sender2, args) =>
+-        {
+-            _ = UpdateFunc(false, args.GetException().Message);
+-        };
+-
+-        await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, ECoreType.v2rayN));
+-        var result = await CheckUpdateAsync(downloadHandle, ECoreType.v2rayN, preRelease);
+-        if (result.Success)
+-        {
+-            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, ECoreType.v2rayN));
+-            await UpdateFunc(false, result.Msg);
+-
+-            url = result.Url.ToString();
+-            fileName = Utils.GetTempPath(Utils.GetGuid());
+-            await downloadHandle.DownloadFileAsync(url, fileName, true, _timeout);
+-        }
+-        else
+-        {
+-            await UpdateFunc(false, result.Msg);
+-        }
++        await UpdateFunc(false, "v2rayN update check is disabled in this custom build.");
+     }
+ 
+     public async Task CheckUpdateCore(ECoreType type, bool preRelease)
+@@ -112,6 +77,10 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
+ 
+     private async Task<UpdateResult> CheckUpdateAsync(DownloadService downloadHandle, ECoreType type, bool preRelease)
+     {
++        if (type == ECoreType.v2rayN)
++        {
++            return new UpdateResult(false, "v2rayN update check is disabled in this custom build.");
++        }
+         try
+         {
+             var result = await GetRemoteVersion(downloadHandle, type, preRelease);
+diff --git a/v2rayN/ServiceLib/ViewModels/CheckUpdateViewModel.cs b/v2rayN/ServiceLib/ViewModels/CheckUpdateViewModel.cs
+index dc31b41..c746abe 100644
+--- a/v2rayN/ServiceLib/ViewModels/CheckUpdateViewModel.cs
++++ b/v2rayN/ServiceLib/ViewModels/CheckUpdateViewModel.cs
+@@ -53,13 +53,13 @@ public class CheckUpdateViewModel : MyReactiveObject
+ 
+     private CheckUpdateModel GetCheckUpdateModel(string coreType)
+     {
+-        if (coreType == _v2rayN && Utils.IsPackagedInstall())
++        if (coreType == _v2rayN)
+         {
+             return new()
+             {
+                 IsSelected = false,
+                 CoreType = coreType,
+-                Remarks = ResUI.menuCheckUpdate + " (Not Support)",
++                Remarks = ResUI.menuCheckUpdate + " (Disabled)",
+             };
+         }
+ 
+@@ -104,12 +104,8 @@ public class CheckUpdateViewModel : MyReactiveObject
+             }
+             else if (item.CoreType == _v2rayN)
+             {
+-                if (Utils.IsPackagedInstall())
+-                {
+-                    await UpdateView(_v2rayN, "Not Support");
+-                    continue;
+-                }
+-                await CheckUpdateN(EnableCheckPreReleaseUpdate);
++                await UpdateView(_v2rayN, "Disabled (Custom Build)");
++                continue;
+             }
+             else if (item.CoreType == ECoreType.Xray.ToString())
+             {
+@@ -226,31 +222,7 @@ public class CheckUpdateViewModel : MyReactiveObject
+ 
+     private async Task UpgradeN()
+     {
+-        try
+-        {
+-            var fileName = _lstUpdated.FirstOrDefault(x => x.CoreType == _v2rayN)?.FileName;
+-            if (fileName.IsNullOrEmpty())
+-            {
+-                return;
+-            }
+-            if (!Utils.UpgradeAppExists(out var upgradeFileName))
+-            {
+-                await UpdateView(_v2rayN, ResUI.UpgradeAppNotExistTip);
+-                NoticeManager.Instance.SendMessageAndEnqueue(ResUI.UpgradeAppNotExistTip);
+-                Logging.SaveLog("UpgradeApp does not exist");
+-                return;
+-            }
+-
+-            var id = ProcUtils.ProcessStart(upgradeFileName, fileName, Utils.StartupPath());
+-            if (id > 0)
+-            {
+-                await AppManager.Instance.AppExitAsync(true);
+-            }
+-        }
+-        catch (Exception ex)
+-        {
+-            await UpdateView(_v2rayN, ex.Message);
+-        }
++        await Task.CompletedTask;
+     }
+ 
+     private async Task UpgradeCore()
+diff --git a/v2rayN/ServiceLib/ViewModels/StatusBarViewModel.cs b/v2rayN/ServiceLib/ViewModels/StatusBarViewModel.cs
+index 0ce40db..d285b72 100644
+--- a/v2rayN/ServiceLib/ViewModels/StatusBarViewModel.cs
++++ b/v2rayN/ServiceLib/ViewModels/StatusBarViewModel.cs
+@@ -503,7 +503,7 @@ public class StatusBarViewModel : MyReactiveObject
+         }
+         else if (Utils.IsLinux())
+         {
+-            return AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
++            return AppManager.Instance.LinuxSudoPwd.IsNotEmpty() || CoreAdminManager.HasLinuxTunCapability();
+         }
+         else if (Utils.IsMacOS())
+         {

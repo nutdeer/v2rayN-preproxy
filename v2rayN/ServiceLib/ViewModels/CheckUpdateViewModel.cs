@@ -53,13 +53,13 @@ public class CheckUpdateViewModel : MyReactiveObject
 
     private CheckUpdateModel GetCheckUpdateModel(string coreType)
     {
-        if (coreType == _v2rayN && Utils.IsPackagedInstall())
+        if (coreType == _v2rayN)
         {
             return new()
             {
                 IsSelected = false,
                 CoreType = coreType,
-                Remarks = ResUI.menuCheckUpdate + " (Not Support)",
+                Remarks = ResUI.menuCheckUpdate + " (Disabled)",
             };
         }
 
@@ -104,12 +104,8 @@ public class CheckUpdateViewModel : MyReactiveObject
             }
             else if (item.CoreType == _v2rayN)
             {
-                if (Utils.IsPackagedInstall())
-                {
-                    await UpdateView(_v2rayN, "Not Support");
-                    continue;
-                }
-                await CheckUpdateN(EnableCheckPreReleaseUpdate);
+                await UpdateView(_v2rayN, "Disabled (Custom Build)");
+                continue;
             }
             else if (item.CoreType == ECoreType.Xray.ToString())
             {
@@ -226,31 +222,7 @@ public class CheckUpdateViewModel : MyReactiveObject
 
     private async Task UpgradeN()
     {
-        try
-        {
-            var fileName = _lstUpdated.FirstOrDefault(x => x.CoreType == _v2rayN)?.FileName;
-            if (fileName.IsNullOrEmpty())
-            {
-                return;
-            }
-            if (!Utils.UpgradeAppExists(out var upgradeFileName))
-            {
-                await UpdateView(_v2rayN, ResUI.UpgradeAppNotExistTip);
-                NoticeManager.Instance.SendMessageAndEnqueue(ResUI.UpgradeAppNotExistTip);
-                Logging.SaveLog("UpgradeApp does not exist");
-                return;
-            }
-
-            var id = ProcUtils.ProcessStart(upgradeFileName, fileName, Utils.StartupPath());
-            if (id > 0)
-            {
-                await AppManager.Instance.AppExitAsync(true);
-            }
-        }
-        catch (Exception ex)
-        {
-            await UpdateView(_v2rayN, ex.Message);
-        }
+        await Task.CompletedTask;
     }
 
     private async Task UpgradeCore()

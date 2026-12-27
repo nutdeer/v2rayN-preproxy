@@ -230,7 +230,8 @@ public class CoreManager
             if (mayNeedSudo
                 && _config.TunModeItem.EnableTun
                 && (coreInfo.CoreType is ECoreType.sing_box or ECoreType.mihomo)
-                && Utils.IsNonWindows())
+                && Utils.IsNonWindows()
+                && !CoreAdminManager.HasLinuxTunCapability(fileName))
             {
                 _linuxSudo = true;
                 await CoreAdminManager.Instance.Init(_config, _updateFunc);
