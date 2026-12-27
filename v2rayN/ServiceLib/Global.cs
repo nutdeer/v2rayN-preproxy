@@ -50,6 +50,7 @@ public class Global
     public const string RawNetworkAlias = "tcp";
     public const string DefaultXhttpMode = "auto";
     public const string ProxyTag = "proxy";
+    public const string PreProxyTag = "pre-proxy";
     public const string DirectTag = "direct";
     public const string BlockTag = "block";
     public const string DnsOutboundTag = "dns";
@@ -664,6 +665,7 @@ public class Global
     public static readonly List<string> OutboundTags =
     [
         ProxyTag,
+        PreProxyTag,
         DirectTag,
         BlockTag
     ];
