@@ -30,7 +30,7 @@
 
 规则采用 **“最高优先级 `代理Google` → `pre-proxy` 非 AI 减压 → 国内直连 → 其余全部默认兜底走住宅 `proxy`”** 的防漏顺序：
 
-- 规则文件：[v2rayN_routing_preproxy_pub.json](custom/routing_rules/v2rayN_routing_preproxy_pub.json)（109 个通用非 AI 减压域：开源包源——GitHub 静态域不含 Copilot、PyPI、NPM、Docker、Linux/ROS、学术论文库，以及维基百科/主流媒体/网盘/Steam 静态下载 CDN）
+- 规则文件：[v2rayN_routing_preproxy_pub.json](custom/routing_rules/v2rayN_routing_preproxy_pub.json)（122 个通用非 AI 减压域：开源包源——GitHub 静态域不含 Copilot、PyPI、NPM、Docker、Linux/ROS、学术论文库，以及维基百科/主流媒体/网盘/Steam 静态下载 CDN）
 
 **严格保留在住宅 IP (`proxy`) 的流量**：
 - 全部 Google / Gemini / YouTube / Antigravity / `*.run.app` / Firebase / `gcr.io` / `go.dev`
